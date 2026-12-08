@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Plus, Pencil, Trash2, CreditCard, Check, Lock, Download, Printer, QrCode, Upload } from "lucide-react";
+import { Plus, Pencil, Trash2, CreditCard, Check, Lock, Download, Printer, QrCode, Upload, Copy } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -94,6 +94,7 @@ export default function CartePage() {
   const [editingId, setEditingId]   = useState<string | null>(null);
   const [form, setForm]             = useState<CardForm>(defaultForm());
   const [qrDataUrl, setQrDataUrl]   = useState<string>("");
+  const [linkCopied, setLinkCopied] = useState(false);
   const [previewQrDataUrl, setPreviewQrDataUrl] = useState<string>("");
   const [saved, setSaved]           = useState(false);
   const [limitError, setLimitError] = useState("");
@@ -233,6 +234,28 @@ export default function CartePage() {
     QRCode.toDataURL("APERCU-COMEBACK", { width: 120, margin: 1, color: { dark: "#0f172a", light: "#ffffff" } })
       .then(setPreviewQrDataUrl).catch(() => setPreviewQrDataUrl(""));
   }, []);
+
+  // Copie du lien d'inscription, pour l'envoyer par SMS. Le presse-papiers
+  // moderne est refusé hors HTTPS et sur certains vieux navigateurs : on
+  // retombe alors sur la sélection d'un champ caché.
+  const copyJoinUrl = async () => {
+    if (!joinUrl) return;
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = joinUrl;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) return;
+    }
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 2000);
+  };
 
   // Nom de fichier propre : "qr-ma-carte.png"
   const slugify = (t: string) =>
@@ -553,6 +576,20 @@ export default function CartePage() {
                     <QrCode className="h-4 w-4 text-green-600" />
                   </div>
                   <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">QR d'inscription</p>
+                  <div className="flex w-full flex-col gap-1.5">
+                    <p className="text-center text-[10.5px] leading-relaxed text-slate-400">
+                      Lien à envoyer par SMS à vos clients
+                    </p>
+                    <button type="button" onClick={copyJoinUrl} title={joinUrl}
+                      className="flex w-full items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left transition-colors hover:bg-slate-100 active:scale-[0.98]">
+                      <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-slate-700">
+                        {joinUrl.replace(/^https?:\/\//, "")}
+                      </span>
+                      <span className={`flex shrink-0 items-center gap-1 text-[11px] font-semibold ${linkCopied ? "text-green-600" : "text-slate-500"}`}>
+                        {linkCopied ? <><Check className="h-3.5 w-3.5" /> Copié</> : <><Copy className="h-3.5 w-3.5" /> Copier</>}
+                      </span>
+                    </button>
+                  </div>
                   <div className="rounded-xl bg-white p-2 ring-1 ring-black/[0.06]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={qrDataUrl} alt="QR inscription" width={130} height={130} className="rounded-md" />
