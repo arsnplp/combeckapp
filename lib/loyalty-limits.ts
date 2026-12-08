@@ -10,6 +10,13 @@
 export const MAX_STAMPS_PER_SCAN = 20;
 
 /**
+ * Plus grande correction manuelle du solde (ajout ou retrait) en une fois,
+ * en tampons ou en points. Garde-fou de saisie : une faute de frappe ne doit
+ * pas créditer un million de points.
+ */
+export const MAX_MANUAL_ADJUST = 100000;
+
+/**
  * Normalise un nombre de tampons demandé : NaN, 0, négatif, décimal ou
  * valeur absurde ne doivent jamais atteindre la base. Utilisé à l'identique
  * côté serveur et côté client pour que l'affichage optimiste corresponde

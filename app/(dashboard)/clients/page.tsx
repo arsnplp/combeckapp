@@ -8,8 +8,9 @@ import {
   X, Phone, Mail, Star, Gift, Calendar, Stamp, UserPlus, Users,
   CreditCard, Clock, TrendingUp, UserCheck, ChevronDown, ChevronUp,
   Plus, Pencil, Trash2, RefreshCw, FolderPlus, Folder, FolderOpen,
-  MoveRight, CheckSquare, Download, Loader2,
+  MoveRight, CheckSquare, Download, Loader2, Minus,
 } from "lucide-react";
+import { MAX_MANUAL_ADJUST } from "@/lib/loyalty-limits";
 import CustomerTable, { type EnrichedCustomer } from "@/components/clients/CustomerTable";
 import LimitUpsellModal from "@/components/billing/LimitUpsellModal";
 import { computeRank } from "@/lib/rank";
@@ -51,6 +52,7 @@ const logConfig: Record<ActivityItem["type"], { icon: React.ElementType; color: 
   points_added: { icon: Star,       color: "#7c3aed", bg: "rgba(124,58,237,0.1)" },
   reward:       { icon: Gift,       color: "#d97706", bg: "rgba(217,119,6,0.1)" },
   new_client:   { icon: UserCheck,  color: "#059669", bg: "rgba(5,150,105,0.1)" },
+  adjustment:   { icon: Pencil,     color: "#64748b", bg: "rgba(100,116,139,0.1)" },
 };
 
 type SrvRedemption = { id: string; customerId: string; rewardName: string; rewardEmoji: string; cost: number; costType: string; redeemedAt: string };
@@ -96,7 +98,7 @@ function ClientLog({ activity, customerId, serverRedemptions }: {
       ) : (
         <div className="max-h-[220px] space-y-2 overflow-y-auto pr-1">
           {merged.map((item) => {
-            const cfg = logConfig[item.type];
+            const cfg = logConfig[item.type] ?? logConfig.visit;
             const Icon = cfg.icon;
             return (
               <div key={item.id} className="flex items-start gap-2.5">
@@ -127,11 +129,12 @@ function ClientLog({ activity, customerId, serverRedemptions }: {
 
 function CustomerCardWidget({
   cc, card, rewards, networkOrigin, customer,
-  onAddStamp, onAddPoints, onUseReward, onUnassign,
+  onAddStamp, onAddPoints, onUseReward, onAdjust, onUnassign,
 }: {
   cc: CustomerCard; card: LoyaltyCard; rewards: Reward[];
   networkOrigin: string; customer: Customer;
   onAddStamp: () => void; onAddPoints: () => void;
+  onAdjust: (delta: number) => Promise<{ ok: boolean; applied?: number; error?: string }>;
   onUseReward: (r: Reward) => Promise<{ ok: boolean; error?: string }>; onUnassign?: () => void;
 }) {
   const [qrUrl, setQrUrl] = useState("");
@@ -142,6 +145,28 @@ function CustomerCardWidget({
   // récompense semblait consommée alors que rien n'avait été déduit.
   const [rewardError, setRewardError] = useState("");
   const [usingReward, setUsingReward] = useState(false);
+  // Correction manuelle du solde (montant libre, ajout ou retrait)
+  const [adjustValue, setAdjustValue] = useState("1");
+  const [adjusting, setAdjusting] = useState(false);
+  const [adjustMsg, setAdjustMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const unitName = (n: number) =>
+    card.loyaltyMode === "stamps" ? `tampon${n > 1 ? "s" : ""}` : `point${n > 1 ? "s" : ""}`;
+  const adjustAmount = Math.floor(Number(adjustValue));
+  const adjustValid = Number.isInteger(adjustAmount) && adjustAmount > 0 && adjustAmount <= MAX_MANUAL_ADJUST;
+  const runAdjust = async (sign: 1 | -1) => {
+    if (adjusting || !adjustValid) return;
+    setAdjusting(true);
+    setAdjustMsg(null);
+    const r = await onAdjust(sign * adjustAmount);
+    if (r.ok) {
+      const n = Math.abs(r.applied ?? adjustAmount);
+      // Le serveur peut appliquer moins que demandé (carte pleine, solde à zéro)
+      setAdjustMsg({ ok: true, text: `${n} ${unitName(n)} ${sign > 0 ? "ajouté" : "retiré"}${n > 1 ? "s" : ""}${n < adjustAmount ? " (limite atteinte)" : ""}.` });
+    } else {
+      setAdjustMsg({ ok: false, text: r.error || "Correction impossible — rien n'a été modifié." });
+    }
+    setAdjusting(false);
+  };
 
   const availableReward = rewards.find(
     (r) => r.active && r.mode === card.loyaltyMode &&
@@ -281,6 +306,33 @@ function CustomerCardWidget({
                     {rewardError}
                   </p>
                 )}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
+                  <p className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                    Corriger le solde <span className="font-normal text-slate-400">· {card.loyaltyMode === "stamps" ? "tampons" : "points"}</span>
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number" inputMode="numeric" min={1} step={1}
+                      value={adjustValue}
+                      onChange={(e) => { setAdjustValue(e.target.value); setAdjustMsg(null); }}
+                      aria-label={`Nombre de ${card.loyaltyMode === "stamps" ? "tampons" : "points"}`}
+                      className="h-8 w-0 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-center text-[13px] font-semibold text-slate-800 outline-none focus:border-green-400"
+                    />
+                    <button type="button" disabled={adjusting || !adjustValid} onClick={() => runAdjust(-1)}
+                      className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50">
+                      <Minus className="h-3 w-3" />Retirer
+                    </button>
+                    <button type="button" disabled={adjusting || !adjustValid} onClick={() => runAdjust(1)}
+                      className="flex h-8 items-center gap-1 rounded-lg bg-green-600 px-2.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-green-700 disabled:opacity-50">
+                      <Plus className="h-3 w-3" />Ajouter
+                    </button>
+                  </div>
+                  {adjustMsg && (
+                    <p className={`mt-1.5 text-[11px] font-medium ${adjustMsg.ok ? "text-green-700" : "text-red-600"}`}>
+                      {adjustMsg.text}
+                    </p>
+                  )}
+                </div>
                 {onUnassign && (
                   <button onClick={onUnassign} className="w-full text-center text-[11px] text-slate-400 hover:text-red-500 transition-colors py-1">
                     Retirer cette carte
@@ -351,7 +403,7 @@ export default function ClientsPage() {
     syncFromServer, serverRedemptions,
     addCustomer, updateCustomer, deleteCustomer,
     assignCard, unassignCard,
-    addStampToCard, addPointsToCard, useRewardOnCard,
+    addStampToCard, addPointsToCard, useRewardOnCard, adjustCardBalance,
   } = useStore();
 
   // ── Folders ──
@@ -1156,6 +1208,7 @@ export default function ClientsPage() {
                           onAddStamp={() => addStampToCard(cc.id)}
                           onAddPoints={() => addPointsToCard(cc.id, card.pointsPerEuro * 10, 10)}
                           onUseReward={(r) => useRewardOnCard(cc.id, r)}
+                          onAdjust={(delta) => adjustCardBalance(cc.id, delta)}
                           onUnassign={clientCards.length > 1 ? () => handleUnassignCard(cc.id) : undefined}
                         />
                       );

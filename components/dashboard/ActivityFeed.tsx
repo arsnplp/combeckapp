@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Star, Gift, UserPlus, Zap } from "lucide-react";
+import { Star, Gift, UserPlus, Zap, SlidersHorizontal } from "lucide-react";
 import { formatTimeAgo } from "@/lib/utils";
 import type { ActivityItem } from "@/types";
 
@@ -10,6 +10,7 @@ const iconMap = {
   reward: { Icon: Gift, color: "#7c3aed", bg: "rgba(124,58,237,0.08)" },
   new_client: { Icon: UserPlus, color: "#059669", bg: "rgba(5,150,105,0.08)" },
   points_added: { Icon: Zap, color: "#0891b2", bg: "rgba(8,145,178,0.08)" },
+  adjustment: { Icon: SlidersHorizontal, color: "#64748b", bg: "rgba(100,116,139,0.1)" },
 };
 
 interface ActivityFeedProps {
@@ -20,7 +21,7 @@ export default function ActivityFeed({ items }: ActivityFeedProps) {
   return (
     <div className="divide-y divide-black/[0.04]">
       {items.map((item, i) => {
-        const { Icon, color, bg } = iconMap[item.type];
+        const { Icon, color, bg } = iconMap[item.type] ?? iconMap.visit;
         return (
           <motion.div
             key={item.id}

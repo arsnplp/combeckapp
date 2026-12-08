@@ -92,6 +92,8 @@ interface StoreCtx {
   addStampToCard: (customerCardId: string, count?: number) => Promise<{ ok: boolean; added: number }>;
   addPointsToCard: (customerCardId: string, amount: number, euros?: number) => Promise<{ ok: boolean }>;
   useRewardOnCard: (customerCardId: string, reward: Reward) => Promise<{ ok: boolean; error?: string }>;
+  /** Correction manuelle du solde : delta > 0 ajoute, delta < 0 retire. */
+  adjustCardBalance: (customerCardId: string, delta: number) => Promise<{ ok: boolean; applied?: number; error?: string }>;
   // Rédemptions serveur (historique récompenses utilisées)
   serverRedemptions: Array<{ id: string; customerId: string; customerCardId: string; rewardName: string; rewardEmoji: string; cost: number; costType: string; redeemedAt: string }>;
   // true une fois les données serveur chargées (évite d'agir sur un état par défaut vide et transitoire)
@@ -547,6 +549,45 @@ export function StoreProvider({ children, tenantId }: { children: ReactNode; ten
     }
   }, [customerCards, customers, addActivity, syncFromServer]);
 
+  // Correction manuelle (fiche client). Pas d'affichage anticipé : le serveur
+  // borne le résultat (plafond de la carte, jamais sous zéro), on n'affiche
+  // donc que le solde qu'il a réellement enregistré.
+  const adjustCardBalance = useCallback(async (
+    customerCardId: string, delta: number,
+  ): Promise<{ ok: boolean; applied?: number; error?: string }> => {
+    const cc = customerCards.find((c) => c.id === customerCardId);
+    if (!cc) return { ok: false, error: "Carte introuvable." };
+    const customer = customers.find((c) => c.id === cc.customerId);
+    try {
+      const res = await fetch("/api/register", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "adjust", customerCardId, delta }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { ok: false, error: typeof data?.error === "string" ? data.error : "Correction impossible — rien n'a été modifié." };
+      }
+      setCustomerCards((prev) => prev.map((c) =>
+        c.id !== customerCardId ? c : {
+          ...c,
+          stamps: typeof data?.stamps === "number" ? data.stamps : c.stamps,
+          points: typeof data?.points === "number" ? data.points : c.points,
+        }
+      ));
+      const applied = typeof data?.applied === "number" ? data.applied : delta;
+      if (customer) {
+        const n = Math.abs(applied);
+        const nom = data?.unit === "points" ? `point${n > 1 ? "s" : ""}` : `tampon${n > 1 ? "s" : ""}`;
+        addActivity({ type: "adjustment", customerId: cc.customerId, customerName: customer.name, description: `Correction : ${applied > 0 ? "+" : "−"}${n} ${nom}`, value: applied });
+      }
+      return { ok: true, applied };
+    } catch {
+      syncFromServer().catch(() => {});
+      return { ok: false, error: "Correction impossible — vérifiez la connexion et réessayez." };
+    }
+  }, [customerCards, customers, addActivity, syncFromServer]);
+
   // ── Legacy actions (global, use StoreSettings) ──────────────────────────────
 
   const addCustomer = useCallback((data: { name: string; email: string; phone: string }): Customer => {
@@ -633,7 +674,7 @@ export function StoreProvider({ children, tenantId }: { children: ReactNode; ten
       activity, addActivity,
       loyaltyCards, addLoyaltyCard, updateLoyaltyCard, deleteLoyaltyCard,
       customerCards, assignCard, unassignCard,
-      addStampToCard, addPointsToCard, useRewardOnCard,
+      addStampToCard, addPointsToCard, useRewardOnCard, adjustCardBalance,
       syncFromServer,
       serverRedemptions,
       settingsReady,

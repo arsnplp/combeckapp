@@ -11,7 +11,7 @@ import type { Actor } from "./actor";
  * l'enregistrer en base.
  */
 
-export type ActivityType = "visit" | "reward" | "new_client" | "points_added";
+export type ActivityType = "visit" | "reward" | "new_client" | "points_added" | "adjustment";
 
 export interface ActivityEntry {
   id: string;

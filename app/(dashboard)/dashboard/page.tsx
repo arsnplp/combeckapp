@@ -17,7 +17,7 @@ const quickActions = [
 ];
 
 interface ServerActivity {
-  id: string; type: "visit" | "reward" | "new_client" | "points_added";
+  id: string; type: "visit" | "reward" | "new_client" | "points_added" | "adjustment";
   customerId: string | null; label: string; createdAt: string;
   actorType: "merchant" | "employee"; actorName: string;
 }

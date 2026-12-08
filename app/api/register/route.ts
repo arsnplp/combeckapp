@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/actor";
 import { logActivity } from "@/lib/activity-log";
 import {
-  db_addCustomer, db_addCustomerCard, db_addPoints, db_addStamp, db_addSpend,
+  db_addCustomer, db_addCustomerCard, db_addPoints, db_addStamp, db_addSpend, db_adjustBalance,
   db_deleteCustomer, db_getAll, findTenantByCardId,
   db_deductReward, db_addRedemption, db_incrementRewardUsage,
   db_recordPendingReferral, db_creditPendingReferrals, db_wouldReferralSucceed,
@@ -375,7 +375,10 @@ export async function PATCH(req: NextRequest) {
     // commerçant garde ses données mais ne peut plus faire cumuler ce client
     // tant qu'il n'est pas repassé à un plan supérieur. Recalculé à chaque
     // appel (jamais stocké) — même principe que le gel des cartes.
-    if ((action === "stamp" || action === "points") && patchUser) {
+    // Une correction qui AJOUTE est un crédit comme un autre ; un retrait reste
+    // permis sur un client gelé (corriger une erreur ne fait rien cumuler).
+    const creditManuel = action === "adjust" && Number(body.delta) > 0;
+    if ((action === "stamp" || action === "points" || creditManuel) && patchUser) {
       const maxClients = (PLAN_LIMITS[patchUser.plan] ?? PLAN_LIMITS["starter"]).clients;
       if (maxClients !== Infinity) {
         const custId = await db_getCustomerIdForCard(tenantId, customerCardId);
@@ -436,6 +439,27 @@ export async function PATCH(req: NextRequest) {
         amount: pts, label: `+${pts} points`,
       }, actor);
       return NextResponse.json({ ok: true, stamps: card.stamps, points: card.points });
+    } else if (action === "adjust") {
+      // Correction manuelle depuis la fiche client : montant libre, en plus
+      // ou en moins. Ni visite, ni crédit de parrainage, ni dépense cumulée :
+      // ce n'est pas un passage en caisse.
+      const result = await db_adjustBalance(tenantId, customerCardId, Number(body.delta));
+      if (!result.ok) {
+        return NextResponse.json(
+          { error: result.notFound ? "Carte introuvable — resynchronisez vos données." : result.reason },
+          { status: result.notFound ? 404 : 422 },
+        );
+      }
+      const { card, unit, applied, customerId } = result;
+      if (unit === "stamps") walletNotificationService.updateStamps(customerCardId).catch(console.error);
+      else walletNotificationService.updatePoints(customerCardId).catch(console.error);
+      const n = Math.abs(applied);
+      const nom = unit === "stamps" ? `tampon${n > 1 ? "s" : ""}` : `point${n > 1 ? "s" : ""}`;
+      logActivity(tenantId, {
+        type: "adjustment", customerId, customerCardId,
+        amount: applied, label: `Correction : ${applied > 0 ? "+" : "−"}${n} ${nom}`,
+      }, actor);
+      return NextResponse.json({ ok: true, stamps: card.stamps, points: card.points, applied, unit });
     } else if (action === "reward") {
       const { rewardName, rewardEmoji, cost, costType, customerId } = body;
       if ((costType !== "stamps" && costType !== "points") || !Number.isInteger(cost) || cost <= 0) {

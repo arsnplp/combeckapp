@@ -56,7 +56,7 @@ export interface Notification {
 
 export interface ActivityItem {
   id: string;
-  type: "visit" | "reward" | "new_client" | "points_added";
+  type: "visit" | "reward" | "new_client" | "points_added" | "adjustment";
   customerId?: string;
   customerName: string;
   description: string;

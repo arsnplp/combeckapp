@@ -1,6 +1,6 @@
 import { supabase } from "./supabase";
 import { walletDb_deletePassesForCards } from "./wallet-db";
-import { normalizeStampCount } from "./loyalty-limits";
+import { normalizeStampCount, MAX_MANUAL_ADJUST } from "./loyalty-limits";
 
 // ── Types (identiques à l'ancienne version JSON) ──────────────────────────────
 
@@ -439,6 +439,55 @@ export async function db_addSpend(tenantId: string, customerId: string, euros: n
 
 // Ajoute N tampons d'un coup, plafonné à stampsRequired — utilisé pour le
 // bonus de bienvenue du filleul (le parrain, lui, passe par db_addReferral).
+export type AdjustResult =
+  | { ok: true; card: DbCustomerCard; unit: "stamps" | "points"; applied: number; customerId: string }
+  | { ok: false; notFound: boolean; reason: string };
+
+/**
+ * Correction manuelle du solde par le commerçant (carte perdue, erreur de
+ * saisie…) : `delta` positif ajoute, négatif retire. L'unité est celle de la
+ * carte, lue ici et jamais reçue du navigateur.
+ *
+ * Volontairement à part de db_addStamp / db_addPoints : une correction n'est
+ * pas un passage en caisse, donc aucune visite n'est comptée et la date de
+ * dernière activité ne bouge pas (sinon corriger une erreur ferait passer un
+ * client inactif pour un client revenu).
+ *
+ * Bornes : jamais sous zéro ; pour les tampons, jamais au-delà du nombre
+ * requis par la carte. `applied` est ce qui a réellement changé.
+ */
+export async function db_adjustBalance(
+  tenantId: string, customerCardId: string, delta: number,
+): Promise<AdjustResult> {
+  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > MAX_MANUAL_ADJUST) {
+    return { ok: false, notFound: false, reason: "Montant invalide." };
+  }
+  const cardRef = await getCardInTenant(tenantId, customerCardId);
+  if (!cardRef) return { ok: false, notFound: true, reason: "Carte introuvable" };
+  const { data: lc } = await supabase().from("loyalty_cards")
+    .select("loyalty_mode, stamps_required").eq("id", cardRef.card_id).maybeSingle();
+  if (!lc) return { ok: false, notFound: true, reason: "Carte introuvable" };
+  const unit: "stamps" | "points" = lc.loyalty_mode === "points" ? "points" : "stamps";
+  const plafond = unit === "stamps" ? (lc.stamps_required ?? Infinity) : Infinity;
+
+  const res = await updateCardBalance(tenantId, customerCardId, (cc) => {
+    const before = (unit === "stamps" ? cc.stamps : cc.points) ?? 0;
+    // Un ajout ne fait jamais baisser un solde déjà au-dessus du plafond
+    // (carte dont le nombre de tampons a été réduit après coup).
+    const after = delta > 0
+      ? Math.max(before, Math.min(before + delta, plafond))
+      : Math.max(0, before + delta);
+    if (after === before) {
+      return { refuse: delta > 0 ? "La carte est déjà pleine." : "Le solde est déjà à zéro." };
+    }
+    return { patch: { [unit]: after } };
+  });
+  if (!res.ok) return { ok: false, notFound: false, reason: res.reason };
+  const applied = ((unit === "stamps" ? res.after.stamps : res.after.points) ?? 0)
+    - ((unit === "stamps" ? res.before.stamps : res.before.points) ?? 0);
+  return { ok: true, card: mapCard(res.after), unit, applied, customerId: res.before.customer_id };
+}
+
 export async function db_addStampsAmount(
   tenantId: string, customerCardId: string, amount: number, stampsRequired: number,
 ): Promise<DbCustomerCard | null> {
